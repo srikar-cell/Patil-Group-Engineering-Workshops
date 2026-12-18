@@ -16,8 +16,8 @@ const formatTask = (t) => ({
     completed: Boolean(t.completed)
 });
 
-// 1. GET Task (with search)
-router.get("/", async (req, res) => {
+// 1. GET Tasks (with optional search)
+const getTasks = async (req, res) => {
     try {
         const { search } = req.query;
 
@@ -37,10 +37,10 @@ router.get("/", async (req, res) => {
         console.error("GET /tasks error:", error);
         return res.status(500).json({ error: error.message });
     }
-});
+};
 
 // 2. GET Single Task by ID
-router.get("/:id", async (req, res) => {
+const getTaskById = async (req, res) => {
     try {
         const { id } = req.params;
         const sql = getSelectTaskByIdQuery();
@@ -55,14 +55,14 @@ router.get("/:id", async (req, res) => {
         console.error("GET /tasks/:id error:", error);
         return res.status(500).json({ error: error.message });
     }
-});
+};
 
 // 3. POST New Task
-router.post("/", async (req, res) => {
+const createTask = async (req, res) => {
     try {
-        const { title } = req.body;
+        const { title } = req.body || {};
 
-        if (!title || !title.trim()) {
+        if (!title || typeof title !== "string" || !title.trim()) {
             return res.status(400).json({ error: "title is required" });
         }
 
@@ -77,13 +77,13 @@ router.post("/", async (req, res) => {
         console.error("POST /tasks error:", error);
         return res.status(500).json({ error: error.message });
     }
-});
+};
 
-// 4. PUT Update Task Title 
-router.put("/:id", async (req, res) => {
+// 4. PUT Update Task
+const updateTask = async (req, res) => {
     try {
         const { id } = req.params;
-        const { title, completed } = req.body;
+        const { title, completed } = req.body || {};
 
         const updates = [];
         const values = [];
@@ -125,20 +125,10 @@ router.put("/:id", async (req, res) => {
         console.error("PUT /tasks/:id error:", error);
         return res.status(500).json({ error: error.message });
     }
-});
-
-// Fallback PUT / with id in body
-router.put("/", async (req, res) => {
-    const { id } = req.body;
-    if (!id) {
-        return res.status(400).json({ error: "task id is required for update" });
-    }
-    req.params.id = id;
-    return router.handle(req, res);
-});
+};
 
 // 5. DELETE Task
-router.delete("/:id", async (req, res) => {
+const deleteTask = async (req, res) => {
     try {
         const { id } = req.params;
         const deleteSql = getDeleteTaskQuery();
@@ -153,6 +143,32 @@ router.delete("/:id", async (req, res) => {
         console.error("DELETE /tasks/:id error:", error);
         return res.status(500).json({ error: error.message });
     }
-});
+};
+
+// Route registrations
+router.get("/", getTasks);
+router.get("/:id", getTaskById);
+router.post("/", createTask);
+router.put("/:id", updateTask);
+router.delete("/:id", deleteTask);
+
+// Fallback PUT / with id in body
+const updateTaskWithBodyId = async (req, res) => {
+    const { id } = req.body || {};
+    if (!id) {
+        return res.status(400).json({ error: "task id is required for update" });
+    }
+    req.params.id = id;
+    return updateTask(req, res);
+};
+
+router.put("/", updateTaskWithBodyId);
 
 module.exports = router;
+module.exports.getTasks = getTasks;
+module.exports.getTaskById = getTaskById;
+module.exports.createTask = createTask;
+module.exports.updateTask = updateTask;
+module.exports.updateTaskWithBodyId = updateTaskWithBodyId;
+module.exports.deleteTask = deleteTask;
+module.exports.formatTask = formatTask;
