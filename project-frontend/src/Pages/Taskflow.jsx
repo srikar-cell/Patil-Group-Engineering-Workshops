@@ -3,7 +3,7 @@ import "./taskflow.css";
 
 function Taskflow() {
     // Backend API base URL
-    const API_URL = "http://localhost:8000/api/tasks";
+    const API_URL = process.env.REACT_APP_API_URL || "/api/tasks";
 
     const [tasks, setTasks] = useState([]);
     const [search, setSearch] = useState("");

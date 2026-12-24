@@ -1,10 +1,10 @@
 const mysql = require("mysql2");
 
 // Database configuration
-const DB_HOST = "localhost";
-const DB_USER = "root";
-const DB_PASSWORD = "Srikar@6476";
-const DB_NAME = "taskflow_db";
+const DB_HOST = process.env.DB_HOST || "localhost";
+const DB_USER = process.env.DB_USER || "root";
+const DB_PASSWORD = process.env.DB_PASSWORD || "Srikar@6476";
+const DB_NAME = process.env.DB_NAME || "taskflow_db";
 
 // MySQL Database Connection Pool
 const db = mysql.createPool({
@@ -24,12 +24,12 @@ const db = mysql.createPool({
 
 // Query: Create database
 function getCreateDatabaseQuery() {
-    return "CREATE DATABASE IF NOT EXISTS `taskflow_db`";
+    return `CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\``;
 }
 
 // Query: Use database
 function getUseDatabaseQuery() {
-    return "USE `taskflow_db`";
+    return `USE \`${DB_NAME}\``;
 }
 
 // Query: Create tasks table
