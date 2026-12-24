@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# EC2 (Amazon Linux 2023) deployment script for Taskflow (backend + frontend + nginx + mariadb + pm2)
+# Usage:
+#   DB_PASSWORD='your-db-password' bash deploy-ec2.sh
+
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BACKEND_DIR="$APP_DIR/project-backend"
+FRONTEND_DIR="$APP_DIR/project-frontend"
+
+if [[ -z "${DB_PASSWORD:-}" ]]; then
+    read -rsp "Enter MySQL/MariaDB password for root@localhost: " DB_PASSWORD
+    echo
+fi
+
+echo "==> Installing system packages (git, nodejs, nginx, mariadb105-server)..."
+sudo dnf update -y
+sudo dnf install -y git nodejs nginx mariadb105-server
+
+if ! command -v pm2 >/dev/null 2>&1; then
+    echo "==> Installing PM2 globally..."
+    sudo npm install -g pm2
+fi
+
+echo "==> Starting MariaDB and configuring root password authentication..."
+sudo systemctl enable --now mariadb
+DB_PASSWORD_SQL="${DB_PASSWORD//\'/\\\'}"
+sudo mariadb -e "ALTER USER 'root'@'localhost' IDENTIFIED VIA mysql_native_password USING PASSWORD('${DB_PASSWORD_SQL}'); FLUSH PRIVILEGES;"
+
+echo "==> Installing backend dependencies and starting backend with PM2..."
+cd "$BACKEND_DIR"
+npm install
+pm2 delete backend >/dev/null 2>&1 || true
+DB_PASSWORD="$DB_PASSWORD" PORT=8000 pm2 start src/server.js --name backend --update-env
+
+echo "==> Building frontend..."
+cd "$FRONTEND_DIR"
+npm install
+npm run build
+
+echo "==> Configuring Nginx..."
+sudo tee /etc/nginx/conf.d/taskflow.conf > /dev/null << EOF
+server {
+    listen 80;
+    server_name _;
+
+    root $FRONTEND_DIR/build;
+    index index.html;
+
+    location / {
+        try_files \$uri /index.html;
+    }
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+    }
+
+    location /users {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host \$host;
+    }
+
+    location /health {
+        proxy_pass http://127.0.0.1:8000;
+    }
+}
+EOF
+
+# Ensure Nginx can traverse the user's home directory
+chmod 755 "$HOME"
+sudo nginx -t
+sudo systemctl enable --now nginx
+sudo systemctl reload nginx
+
+echo "==> Saving PM2 process list..."
+pm2 save
+
+echo "==> Verifying backend health..."
+curl -fsS http://localhost:8000/health
+echo
+
+echo "Deployment complete!"
+echo "Next (one-time): run 'pm2 startup' and execute the sudo command it prints so PM2 survives EC2 reboots."
