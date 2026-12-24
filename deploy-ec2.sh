@@ -14,6 +14,19 @@ if [[ -z "${DB_PASSWORD:-}" ]]; then
     echo
 fi
 
+echo "==> Ensuring swap space exists (prevents OOM during frontend build on 1GB EC2)..."
+if [[ -z "$(swapon --show --noheadings)" ]]; then
+    if [[ ! -f /swapfile ]]; then
+        sudo fallocate -l 2G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=2048
+        sudo chmod 600 /swapfile
+        sudo mkswap /swapfile
+    fi
+    sudo swapon /swapfile
+    if ! grep -q '^/swapfile ' /etc/fstab; then
+        echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab > /dev/null
+    fi
+fi
+
 echo "==> Installing system packages (git, nodejs, nginx, mariadb105-server)..."
 sudo dnf update -y
 sudo dnf install -y git nodejs nginx mariadb105-server
@@ -43,8 +56,8 @@ DB_PASSWORD="$DB_PASSWORD" PORT=8000 pm2 start src/server.js --name backend --up
 
 echo "==> Building frontend..."
 cd "$FRONTEND_DIR"
-npm install
-npm run build
+npm install --no-audit --no-fund
+GENERATE_SOURCEMAP=false npm run build
 
 echo "==> Configuring Nginx..."
 sudo tee /etc/nginx/conf.d/taskflow.conf > /dev/null << EOF
@@ -91,8 +104,10 @@ sudo systemctl reload nginx
 echo "==> Saving PM2 process list..."
 pm2 save
 
-echo "==> Verifying backend health..."
+echo "==> Verifying backend and Nginx health..."
 curl -fsS http://localhost:8000/health
+echo
+curl -fsS http://localhost/health
 echo
 
 echo "Deployment complete!"
