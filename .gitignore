@@ -1,8 +1,2 @@
 node_modules/
 .env
-.env.local
-.env.*.local
-!.env.example
-!.env.production
-project-backend/documents/*
-!project-backend/documents/.gitkeep
