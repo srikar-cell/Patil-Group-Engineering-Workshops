@@ -4,8 +4,9 @@ const mysql = require("mysql2");
 
 // Database configuration
 const DB_HOST = process.env.DB_HOST || "localhost";
+const DB_PORT = Number(process.env.DB_PORT) || 3306;
 const DB_USER = process.env.DB_USER || "root";
-const DB_PASSWORD = process.env.DB_PASSWORD || "Srikar@6476";
+const DB_PASSWORD = process.env.DB_PASSWORD !== undefined ? process.env.DB_PASSWORD : "Srikar@6476";
 const DB_NAME = process.env.DB_NAME || "taskflow_db";
 
 // MySQL Database Connection Pool

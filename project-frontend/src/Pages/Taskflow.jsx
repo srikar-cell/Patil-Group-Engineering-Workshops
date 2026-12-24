@@ -1,9 +1,69 @@
 import React, { useState, useEffect, useRef } from "react";
 import "./taskflow.css";
 
-function Taskflow() {
-    // Backend API base URL
-    const API_URL = process.env.REACT_APP_API_URL || "/api/tasks";
+const API_BASE_URL = (process.env.REACT_APP_API_URL || "/api").replace(/\/+$/, "");
+const API_ORIGIN = API_BASE_URL.replace(/\/api$/, "");
+const API_URL = `${API_BASE_URL}/tasks`;
+const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+const ALLOWED_MIME_TYPES = ["image/jpeg", "image/jpg", "image/png"];
+
+function resolveDocumentUrl(fileUrl) {
+    if (!fileUrl) return "";
+    if (/^(https?:|data:|blob:)/i.test(fileUrl)) return fileUrl;
+    return `${API_ORIGIN}${fileUrl.startsWith("/") ? "" : "/"}${fileUrl}`;
+}
+
+function formatDateDisplay(dateStr, fallback = "N/A") {
+    if (!dateStr) return fallback;
+    const dateOnlyMatch = String(dateStr).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const dateObj = dateOnlyMatch
+        ? new Date(Number(dateOnlyMatch[1]), Number(dateOnlyMatch[2]) - 1, Number(dateOnlyMatch[3]))
+        : new Date(dateStr);
+
+    if (Number.isNaN(dateObj.getTime())) return String(dateStr);
+    return dateObj.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+    });
+}
+
+function formatFileSize(bytes) {
+    if (bytes === null || bytes === undefined) return "";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function validateAndReadDocument(fileList, onSuccess, onError) {
+    if (!fileList || fileList.length === 0) {
+        onSuccess(null);
+        return;
+    }
+
+    if (fileList.length > 1) {
+        onError("Please upload only one document.");
+        return;
+    }
+
+    const file = fileList[0];
+    const lowerName = file.name.toLowerCase();
+    const hasValidExt = /\.(jpe?g|png)$/i.test(lowerName);
+    const hasValidMime = ALLOWED_MIME_TYPES.includes(file.type.toLowerCase());
+
+    if (!hasValidMime && !hasValidExt) {
+        onError("Only JPG and PNG files are allowed.");
+        return;
+    }
+
+    if (file.size > MAX_FILE_SIZE_BYTES) {
+        onError("File size must be 5 MB or less.");
+        return;
+    }
+
+    const resolvedType = hasValidMime
+        ? (file.type.toLowerCase() === "image/jpg" ? "image/jpeg" : file.type.toLowerCase())
+        : (lowerName.endsWith(".png") ? "image/png" : "image/jpeg");
 
     const reader = new FileReader();
     reader.onload = () => {
