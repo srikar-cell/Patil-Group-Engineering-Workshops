@@ -99,6 +99,8 @@ server {
     listen [::]:80 default_server;
     server_name _;
 
+    client_max_body_size 10m;
+
     root $FRONTEND_DIR/build;
     index index.html;
 
