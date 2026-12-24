@@ -57,6 +57,7 @@ DB_PASSWORD="$DB_PASSWORD" PORT=8000 pm2 start src/server.js --name backend --up
 echo "==> Building frontend..."
 cd "$FRONTEND_DIR"
 npm install --no-audit --no-fund
+chmod +x node_modules/.bin/* 2>/dev/null || true
 GENERATE_SOURCEMAP=false npm run build
 
 echo "==> Configuring Nginx..."
