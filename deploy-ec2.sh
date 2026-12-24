@@ -61,9 +61,42 @@ chmod +x node_modules/.bin/* 2>/dev/null || true
 GENERATE_SOURCEMAP=false npm run build
 
 echo "==> Configuring Nginx..."
+if grep -q '/usr/share/nginx/html' /etc/nginx/nginx.conf; then
+    sudo cp -n /etc/nginx/nginx.conf /etc/nginx/nginx.conf.bak
+    sudo python3 - << 'PY'
+import pathlib, re
+p = pathlib.Path('/etc/nginx/nginx.conf')
+text = p.read_text()
+out, i, n = [], 0, len(text)
+while i < n:
+    m = re.search(r'(?m)^[ \t]*server[ \t]*\{', text[i:])
+    if not m:
+        out.append(text[i:])
+        break
+    start = i + m.start()
+    brace = i + m.end() - 1
+    depth, j = 1, brace + 1
+    while j < n and depth > 0:
+        if text[j] == '{':
+            depth += 1
+        elif text[j] == '}':
+            depth -= 1
+        j += 1
+    block = text[start:j]
+    if '/usr/share/nginx/html' in block:
+        out.append(text[i:start])
+        out.append('    # Default server block disabled by deploy-ec2.sh\n')
+    else:
+        out.append(text[i:j])
+    i = j
+p.write_text(''.join(out))
+PY
+fi
+
 sudo tee /etc/nginx/conf.d/taskflow.conf > /dev/null << EOF
 server {
-    listen 80;
+    listen 80 default_server;
+    listen [::]:80 default_server;
     server_name _;
 
     root $FRONTEND_DIR/build;
