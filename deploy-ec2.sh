@@ -26,7 +26,14 @@ fi
 echo "==> Starting MariaDB and configuring root password authentication..."
 sudo systemctl enable --now mariadb
 DB_PASSWORD_SQL="${DB_PASSWORD//\'/\\\'}"
-sudo mariadb -e "ALTER USER 'root'@'localhost' IDENTIFIED VIA mysql_native_password USING PASSWORD('${DB_PASSWORD_SQL}'); FLUSH PRIVILEGES;"
+if sudo mariadb -e "SELECT 1;" >/dev/null 2>&1; then
+    sudo mariadb -e "ALTER USER 'root'@'localhost' IDENTIFIED VIA mysql_native_password USING PASSWORD('${DB_PASSWORD_SQL}'); FLUSH PRIVILEGES;"
+elif MYSQL_PWD="$DB_PASSWORD" mariadb -u root -e "SELECT 1;" >/dev/null 2>&1; then
+    echo "MariaDB root password authentication is already configured."
+else
+    echo "ERROR: Could not connect to MariaDB as root@localhost with socket or the provided DB_PASSWORD."
+    exit 1
+fi
 
 echo "==> Installing backend dependencies and starting backend with PM2..."
 cd "$BACKEND_DIR"
