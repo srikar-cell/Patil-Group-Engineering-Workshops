@@ -1,23 +1,36 @@
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 const express = require('express');
 const cors = require('cors');
+const fs = require('fs');
 const { initDatabase } = require('./migrate');
 const userRoutes = require('./routes/userRoutes');
 const taskRoutes = require('./routes/task');
 
 const app = express();
 const PORT = process.env.PORT || 8000;
+const documentsDir = path.join(__dirname, '..', 'documents');
+fs.mkdirSync(documentsDir, { recursive: true });
 
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+const rawCorsOrigin = (process.env.CORS_ORIGIN || '').trim();
+const corsOptions = rawCorsOrigin && rawCorsOrigin !== '*'
+    ? { origin: rawCorsOrigin.split(',').map((o) => o.trim()).filter(Boolean) }
+    : {};
+
+app.use(cors(corsOptions));
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use('/documents', express.static(documentsDir));
 
 // Health Check API
-app.get('/health', (req, res) => {
+const healthHandler = (req, res) => {
     res.status(200).json({
         status: 'ok',
         message: 'Server is running'
     });
-});
+};
+app.get('/health', healthHandler);
+app.get('/api/health', healthHandler);
 
 // Routes
 app.use('/users', userRoutes);

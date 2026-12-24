@@ -1,3 +1,18 @@
+const fs = require("fs");
+
+const mockS3Send = jest.fn();
+jest.mock("@aws-sdk/client-s3", () => ({
+    S3Client: jest.fn(() => ({ send: mockS3Send })),
+    PutObjectCommand: jest.fn((input) => ({ __type: "PutObjectCommand", input })),
+    GetObjectCommand: jest.fn((input) => ({ __type: "GetObjectCommand", input })),
+    DeleteObjectCommand: jest.fn((input) => ({ __type: "DeleteObjectCommand", input }))
+}));
+
+const mockGetSignedUrl = jest.fn();
+jest.mock("@aws-sdk/s3-request-presigner", () => ({
+    getSignedUrl: (...args) => mockGetSignedUrl(...args)
+}));
+
 const {
     getTasks,
     getTaskById,
@@ -13,6 +28,7 @@ const {
     getSearchTasksQuery,
     getSelectTaskByIdQuery,
     getInsertTaskQuery,
+    getInsertFullTaskQuery,
     getUpdateTaskQuery,
     getDeleteTaskQuery
 } = require("./src/migrate");
@@ -25,6 +41,7 @@ jest.mock("./src/migrate", () => ({
     getSearchTasksQuery: jest.fn(() => "SELECT * FROM tasks WHERE title LIKE ? ORDER BY id ASC"),
     getSelectTaskByIdQuery: jest.fn(() => "SELECT * FROM tasks WHERE id = ?"),
     getInsertTaskQuery: jest.fn(() => "INSERT INTO tasks (title) VALUES (?)"),
+    getInsertFullTaskQuery: jest.fn((columns) => `INSERT INTO tasks (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`),
     getUpdateTaskQuery: jest.fn((updates) => `UPDATE tasks SET ${updates.join(", ")} WHERE id = ?`),
     getDeleteTaskQuery: jest.fn(() => "DELETE FROM tasks WHERE id = ?")
 }));
@@ -210,6 +227,102 @@ describe("Comprehensive Unit Tests for All API Calls in task.js", () => {
 
             expect(res.status).toHaveBeenCalledWith(500);
             expect(res.json).toHaveBeenCalledWith({ error: "Insert error" });
+        });
+
+        test("should insert task with project, assignee, dueDate, and save PNG in documents folder", async () => {
+            const mkdirSpy = jest.spyOn(fs.promises, "mkdir").mockResolvedValue();
+            const writeFileSpy = jest.spyOn(fs.promises, "writeFile").mockResolvedValue();
+
+            const pngBase64 = Buffer.from("fake-png-content").toString("base64");
+            req.body = {
+                title: "Design UI",
+                project: "TaskFlow",
+                assignee: "Alice",
+                dueDate: "2026-12-25",
+                document: {
+                    name: "mockup.png",
+                    type: "image/png",
+                    size: 16,
+                    dataUrl: `data:image/png;base64,${pngBase64}`
+                }
+            };
+
+            const insertResult = { insertId: 11 };
+            const insertedRow = {
+                id: 11,
+                title: "Design UI",
+                project: "TaskFlow",
+                assignee: "Alice",
+                dueDate: "2026-12-25",
+                fileName: "mockup.png",
+                fileUrl: "/documents/mock.png",
+                fileType: "image/png",
+                fileSize: 16,
+                completed: 0,
+                createdAt: "2026-12-19"
+            };
+
+            db.execute
+                .mockResolvedValueOnce([insertResult])
+                .mockResolvedValueOnce([[insertedRow]]);
+
+            await createTask(req, res);
+
+            expect(getInsertFullTaskQuery).toHaveBeenCalledWith([
+                "title",
+                "project",
+                "assignee",
+                "dueDate",
+                "fileName",
+                "fileUrl",
+                "fileType",
+                "fileSize"
+            ]);
+            expect(writeFileSpy).toHaveBeenCalled();
+            expect(writeFileSpy.mock.calls[0][0]).toMatch(/documents[\\/].+\.png$/);
+            expect(res.status).toHaveBeenCalledWith(201);
+            expect(res.json).toHaveBeenCalledWith({
+                ...insertedRow,
+                completed: false
+            });
+
+            mkdirSpy.mockRestore();
+            writeFileSpy.mockRestore();
+        });
+
+        test("should return 400 when uploaded document is not JPG or PNG", async () => {
+            req.body = {
+                title: "Bad File Task",
+                document: {
+                    name: "doc.pdf",
+                    type: "application/pdf",
+                    dataUrl: "data:application/pdf;base64,JVBERi0xLjQ="
+                }
+            };
+
+            await createTask(req, res);
+
+            expect(res.status).toHaveBeenCalledWith(400);
+            expect(res.json).toHaveBeenCalledWith({ error: "Only JPG and PNG image files are allowed" });
+            expect(db.execute).not.toHaveBeenCalled();
+        });
+
+        test("should return 400 when uploaded document exceeds 5 MB", async () => {
+            const overFiveMbBuffer = Buffer.alloc(5 * 1024 * 1024 + 1, 1);
+            req.body = {
+                title: "Large File Task",
+                document: {
+                    name: "huge.jpg",
+                    type: "image/jpeg",
+                    dataUrl: `data:image/jpeg;base64,${overFiveMbBuffer.toString("base64")}`
+                }
+            };
+
+            await createTask(req, res);
+
+            expect(res.status).toHaveBeenCalledWith(400);
+            expect(res.json).toHaveBeenCalledWith({ error: "File size must be 5 MB or less" });
+            expect(db.execute).not.toHaveBeenCalled();
         });
     });
 
@@ -412,6 +525,113 @@ describe("Comprehensive Unit Tests for All API Calls in task.js", () => {
                 completed: true,
                 updatedAt: "2026-11-29"
             });
+        });
+    });
+
+    // 7. S3 Document Storage Integration
+    describe("7. S3 Bucket Document Integration", () => {
+        const origBucket = process.env.S3_BUCKET_NAME;
+        const origRegion = process.env.AWS_REGION;
+        const origPrefix = process.env.S3_KEY_PREFIX;
+
+        beforeEach(() => {
+            process.env.S3_BUCKET_NAME = "test-taskflow-bucket";
+            process.env.AWS_REGION = "ap-south-1";
+            process.env.S3_KEY_PREFIX = "documents/";
+            mockS3Send.mockReset();
+            mockGetSignedUrl.mockReset();
+        });
+
+        afterEach(() => {
+            process.env.S3_BUCKET_NAME = origBucket;
+            process.env.AWS_REGION = origRegion;
+            process.env.S3_KEY_PREFIX = origPrefix;
+        });
+
+        test("POST /tasks uploads document to S3 and returns presigned URL", async () => {
+            mockS3Send.mockResolvedValue({});
+            mockGetSignedUrl.mockResolvedValue("https://test-taskflow-bucket.s3.amazonaws.com/documents/signed.png");
+
+            const pngBase64 = Buffer.from("s3-png-bytes").toString("base64");
+            req.body = {
+                title: "S3 Task",
+                project: "AWS",
+                assignee: "Srikar",
+                dueDate: "2026-12-30",
+                document: {
+                    name: "arch.png",
+                    type: "image/png",
+                    size: 12,
+                    dataUrl: `data:image/png;base64,${pngBase64}`
+                }
+            };
+
+            db.execute
+                .mockResolvedValueOnce([{ insertId: 99 }])
+                .mockResolvedValueOnce([[{
+                    id: 99,
+                    title: "S3 Task",
+                    project: "AWS",
+                    assignee: "Srikar",
+                    dueDate: "2026-12-30",
+                    fileName: "arch.png",
+                    fileUrl: "documents/123-arch.png",
+                    fileType: "image/png",
+                    fileSize: 12,
+                    completed: 0,
+                    createdAt: "2026-12-21"
+                }]]);
+
+            await createTask(req, res);
+
+            expect(mockS3Send).toHaveBeenCalledTimes(1);
+            expect(mockS3Send.mock.calls[0][0].input.Bucket).toBe("test-taskflow-bucket");
+            expect(mockS3Send.mock.calls[0][0].input.ServerSideEncryption).toBe("AES256");
+            expect(mockGetSignedUrl).toHaveBeenCalledTimes(1);
+            expect(res.status).toHaveBeenCalledWith(201);
+            expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+                id: 99,
+                fileUrl: "https://test-taskflow-bucket.s3.amazonaws.com/documents/signed.png"
+            }));
+        });
+
+        test("GET /tasks resolves S3 object keys to presigned URLs", async () => {
+            mockGetSignedUrl.mockResolvedValue("https://signed.example.com/documents/item.jpg");
+            db.execute.mockResolvedValue([[{
+                id: 50,
+                title: "Task With S3 Doc",
+                fileUrl: "documents/item.jpg",
+                completed: 0
+            }]]);
+
+            await getTasks(req, res);
+
+            expect(mockGetSignedUrl).toHaveBeenCalledTimes(1);
+            expect(res.status).toHaveBeenCalledWith(200);
+            expect(res.json).toHaveBeenCalledWith([
+                expect.objectContaining({
+                    id: 50,
+                    fileUrl: "https://signed.example.com/documents/item.jpg"
+                })
+            ]);
+        });
+
+        test("DELETE /tasks/:id deletes associated S3 object", async () => {
+            req.params.id = "50";
+            mockS3Send.mockResolvedValue({});
+            db.execute
+                .mockResolvedValueOnce([[{ id: 50, fileUrl: "documents/item.jpg" }]])
+                .mockResolvedValueOnce([{ affectedRows: 1 }]);
+
+            await deleteTask(req, res);
+
+            expect(mockS3Send).toHaveBeenCalledTimes(1);
+            expect(mockS3Send.mock.calls[0][0].input).toEqual({
+                Bucket: "test-taskflow-bucket",
+                Key: "documents/item.jpg"
+            });
+            expect(res.status).toHaveBeenCalledWith(200);
+            expect(res.json).toHaveBeenCalledWith({ message: "Task deleted successfully" });
         });
     });
 });
